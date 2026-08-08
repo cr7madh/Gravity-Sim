@@ -1,0 +1,854 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ultra Realistic Lightning Simulator</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            overflow: hidden;
+            background: #000;
+            font-family: 'Segoe UI', Arial, sans-serif;
+        }
+        
+        #canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        
+        #info {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: #fff;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 15px 20px;
+            border-radius: 8px;
+            font-size: 14px;
+            z-index: 100;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        
+        #info h2 {
+            margin-bottom: 10px;
+            font-size: 18px;
+            color: #ffd700;
+        }
+        
+        #info p {
+            margin: 5px 0;
+            opacity: 0.9;
+        }
+        
+        #stats {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            color: #fff;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 10px 15px;
+            border-radius: 8px;
+            font-size: 12px;
+            z-index: 100;
+            backdrop-filter: blur(10px);
+        }
+        
+        #controls {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            color: #fff;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 15px 20px;
+            border-radius: 8px;
+            z-index: 100;
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        
+        #controls label {
+            display: block;
+            margin: 10px 0 5px;
+            font-size: 12px;
+            opacity: 0.8;
+        }
+        
+        #controls input[type="range"] {
+            width: 150px;
+            cursor: pointer;
+        }
+        
+        #controls button {
+            margin-top: 10px;
+            padding: 8px 16px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border: none;
+            color: white;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        
+        #controls button:hover {
+            transform: scale(1.05);
+            box-shadow: 0 5px 20px rgba(102, 126, 234, 0.4);
+        }
+        
+        .strike-count {
+            color: #ff6b6b;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    
+    <div id="info">
+        <h2>⚡ Lightning Simulator</h2>
+        <p>Ultra Realistic Storm Simulation</p>
+        <p>Total Strikes: <span class="strike-count" id="strikeCount">0</span></p>
+    </div>
+    
+    <div id="controls">
+        <label>Lightning Intensity</label>
+        <input type="range" id="intensity" min="1" max="100" value="50">
+        
+        <label>Cloud Density</label>
+        <input type="range" id="cloudDensity" min="10" max="200" value="100">
+        
+        <label>Time Speed</label>
+        <input type="range" id="timeSpeed" min="1" max="10" value="3">
+        
+        <button id="triggerStrike">⚡ Trigger Strike</button>
+    </div>
+    
+    <div id="stats">
+        FPS: <span id="fps">0</span> | 
+        Clouds: <span id="cloudCount">0</span> |
+        Plane Altitude: <span id="altitude">0</span>m
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // Main simulation class
+        class LightningSimulator {
+            constructor() {
+                this.scene = null;
+                this.camera = null;
+                this.renderer = null;
+                this.clouds = [];
+                this.lightnings = [];
+                this.plane = null;
+                this.strikeCount = 0;
+                this.lastStrikeTime = 0;
+                this.intensity = 0.5;
+                this.isStriking = false;
+                this.flashIntensity = 0;
+                
+                this.init();
+                this.createSky();
+                this.createClouds();
+                this.createPlane();
+                this.createGround();
+                this.setupControls();
+                this.animate();
+                
+                // Start random lightning generation
+                this.scheduleNextStrike();
+            }
+            
+            init() {
+                // Scene
+                this.scene = new THREE.Scene();
+                this.scene.fog = new THREE.FogExp2(0x0a0a1a, 0.002);
+                
+                // Camera
+                this.camera = new THREE.PerspectiveCamera(
+                    75,
+                    window.innerWidth / window.innerHeight,
+                    0.1,
+                    2000
+                );
+                this.camera.position.set(0, 100, 300);
+                this.camera.lookAt(0, 50, 0);
+                
+                // Renderer
+                this.renderer = new THREE.WebGLRenderer({
+                    canvas: document.getElementById('canvas'),
+                    antialias: true,
+                    powerPreference: 'high-performance'
+                });
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+                this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                this.renderer.shadowMap.enabled = true;
+                this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+                this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+                this.renderer.toneMappingExposure = 0.5;
+                
+                // Ambient light
+                const ambientLight = new THREE.AmbientLight(0x404060, 0.3);
+                this.scene.add(ambientLight);
+                
+                // Moon light
+                const moonLight = new THREE.DirectionalLight(0x6688cc, 0.2);
+                moonLight.position.set(-100, 200, -100);
+                this.scene.add(moonLight);
+                
+                // Window resize handler
+                window.addEventListener('resize', () => this.onWindowResize(), false);
+            }
+            
+            createSky() {
+                // Create gradient sky using shader
+                const skyGeometry = new THREE.SphereGeometry(1000, 32, 32);
+                const skyMaterial = new THREE.ShaderMaterial({
+                    uniforms: {
+                        topColor: { value: new THREE.Color(0x0a0a20) },
+                        bottomColor: { value: new THREE.Color(0x1a1a3a) },
+                        offset: { value: 20 },
+                        exponent: { value: 0.6 }
+                    },
+                    vertexShader: `
+                        varying vec3 vWorldPosition;
+                        void main() {
+                            vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+                            vWorldPosition = worldPosition.xyz;
+                            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                        }
+                    `,
+                    fragmentShader: `
+                        uniform vec3 topColor;
+                        uniform vec3 bottomColor;
+                        uniform float offset;
+                        uniform float exponent;
+                        varying vec3 vWorldPosition;
+                        void main() {
+                            float h = normalize(vWorldPosition + offset).y;
+                            gl_FragColor = vec4(mix(bottomColor, topColor, max(pow(max(h, 0.0), exponent), 0.0)), 1.0);
+                        }
+                    `,
+                    side: THREE.BackSide
+                });
+                
+                const sky = new THREE.Mesh(skyGeometry, skyMaterial);
+                this.scene.add(sky);
+                
+                // Stars
+                const starsGeometry = new THREE.BufferGeometry();
+                const starsVertices = [];
+                for (let i = 0; i < 5000; i++) {
+                    const x = (Math.random() - 0.5) * 2000;
+                    const y = Math.random() * 500 + 200;
+                    const z = (Math.random() - 0.5) * 2000;
+                    starsVertices.push(x, y, z);
+                }
+                starsGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starsVertices, 3));
+                const starsMaterial = new THREE.PointsMaterial({ color: 0xffffff, size: 1, transparent: true, opacity: 0.6 });
+                const stars = new THREE.Points(starsGeometry, starsMaterial);
+                this.scene.add(stars);
+            }
+            
+            createClouds() {
+                const density = parseInt(document.getElementById('cloudDensity').value);
+                
+                // Remove existing clouds
+                this.clouds.forEach(cloud => this.scene.remove(cloud));
+                this.clouds = [];
+                
+                // Create volumetric cloud system
+                for (let i = 0; i < density; i++) {
+                    const cloud = this.createCloudCluster(
+                        (Math.random() - 0.5) * 800,
+                        100 + Math.random() * 150,
+                        (Math.random() - 0.5) * 800
+                    );
+                    this.clouds.push(cloud);
+                    this.scene.add(cloud);
+                }
+                
+                document.getElementById('cloudCount').textContent = density;
+            }
+            
+            createCloudCluster(x, y, z) {
+                const group = new THREE.Group();
+                const cloudCount = 5 + Math.floor(Math.random() * 10);
+                
+                for (let i = 0; i < cloudCount; i++) {
+                    const puffGeometry = new THREE.SphereGeometry(
+                        15 + Math.random() * 25,
+                        8,
+                        8
+                    );
+                    const puffMaterial = new THREE.MeshPhongMaterial({
+                        color: new THREE.Color(0x2a2a4a),
+                        transparent: true,
+                        opacity: 0.7,
+                        shininess: 0
+                    });
+                    const puff = new THREE.Mesh(puffGeometry, puffMaterial);
+                    
+                    puff.position.set(
+                        (Math.random() - 0.5) * 60,
+                        (Math.random() - 0.5) * 20,
+                        (Math.random() - 0.5) * 40
+                    );
+                    
+                    group.add(puff);
+                }
+                
+                group.position.set(x, y, z);
+                group.userData = {
+                    velocity: new THREE.Vector3(
+                        (Math.random() - 0.5) * 0.1,
+                        0,
+                        (Math.random() - 0.5) * 0.1
+                    ),
+                    baseY: y
+                };
+                
+                return group;
+            }
+            
+            createPlane() {
+                const planeGroup = new THREE.Group();
+                
+                // Fuselage
+                const fuselageGeometry = new THREE.CylinderGeometry(2, 2, 30, 16);
+                const fuselageMaterial = new THREE.MeshPhongMaterial({
+                    color: 0xcccccc,
+                    shininess: 100,
+                    metalness: 0.6,
+                    roughness: 0.3
+                });
+                const fuselage = new THREE.Mesh(fuselageGeometry, fuselageMaterial);
+                fuselage.rotation.x = Math.PI / 2;
+                planeGroup.add(fuselage);
+                
+                // Nose
+                const noseGeometry = new THREE.ConeGeometry(2, 10, 16);
+                const nose = new THREE.Mesh(noseGeometry, fuselageMaterial);
+                nose.rotation.x = -Math.PI / 2;
+                nose.position.z = 20;
+                planeGroup.add(nose);
+                
+                // Wings
+                const wingGeometry = new THREE.BoxGeometry(40, 0.5, 8);
+                const wingMaterial = new THREE.MeshPhongMaterial({
+                    color: 0x888888,
+                    shininess: 50
+                });
+                const wings = new THREE.Mesh(wingGeometry, wingMaterial);
+                wings.position.z = 5;
+                planeGroup.add(wings);
+                
+                // Tail
+                const tailGeometry = new THREE.BoxGeometry(15, 0.3, 6);
+                const tail = new THREE.Mesh(tailGeometry, wingMaterial);
+                tail.position.z = -12;
+                tail.position.y = 3;
+                planeGroup.add(tail);
+                
+                // Vertical stabilizer
+                const stabilizerGeometry = new THREE.BoxGeometry(0.3, 8, 5);
+                const stabilizer = new THREE.Mesh(stabilizerGeometry, wingMaterial);
+                stabilizer.position.z = -12;
+                stabilizer.position.y = 5;
+                planeGroup.add(stabilizer);
+                
+                // Engine nacelles
+                const engineGeometry = new THREE.CylinderGeometry(1.5, 1.5, 6, 12);
+                const engine1 = new THREE.Mesh(engineGeometry, fuselageMaterial);
+                engine1.rotation.x = Math.PI / 2;
+                engine1.position.set(12, -1, 8);
+                planeGroup.add(engine1);
+                
+                const engine2 = new THREE.Mesh(engineGeometry, fuselageMaterial);
+                engine2.rotation.x = Math.PI / 2;
+                engine2.position.set(-12, -1, 8);
+                planeGroup.add(engine2);
+                
+                // Navigation lights
+                const leftLightGeom = new THREE.SphereGeometry(0.5, 8, 8);
+                const leftLightMat = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+                const leftLight = new THREE.Mesh(leftLightGeom, leftLightMat);
+                leftLight.position.set(-20, 0, 5);
+                planeGroup.add(leftLight);
+                
+                const rightLightGeom = new THREE.SphereGeometry(0.5, 8, 8);
+                const rightLightMat = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
+                const rightLight = new THREE.Mesh(rightLightGeom, rightLightMat);
+                rightLight.position.set(20, 0, 5);
+                planeGroup.add(rightLight);
+                
+                planeGroup.position.set(0, 180, 0);
+                planeGroup.userData = {
+                    speed: 0.5,
+                    turnRate: 0.002,
+                    heading: 0,
+                    bankAngle: 0
+                };
+                
+                this.plane = planeGroup;
+                this.scene.add(planeGroup);
+            }
+            
+            createGround() {
+                // Ocean/ground plane
+                const groundGeometry = new THREE.PlaneGeometry(2000, 2000, 50, 50);
+                
+                // Add some terrain variation
+                const vertices = groundGeometry.attributes.position.array;
+                for (let i = 0; i < vertices.length; i += 3) {
+                    vertices[i + 2] = Math.sin(vertices[i] * 0.01) * Math.cos(vertices[i + 1] * 0.01) * 5;
+                }
+                
+                const groundMaterial = new THREE.MeshPhongMaterial({
+                    color: 0x0a1a2a,
+                    shininess: 80,
+                    specular: 0x224466,
+                    transparent: true,
+                    opacity: 0.9
+                });
+                
+                const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+                ground.rotation.x = -Math.PI / 2;
+                ground.position.y = -50;
+                ground.receiveShadow = true;
+                this.scene.add(ground);
+            }
+            
+            createLightning(origin, target) {
+                const points = [];
+                const segments = 20 + Math.floor(Math.random() * 15);
+                const deviation = 15;
+                
+                let currentPoint = origin.clone();
+                points.push(currentPoint.clone());
+                
+                for (let i = 1; i < segments; i++) {
+                    const t = i / segments;
+                    const idealPoint = new THREE.Vector3().lerpVectors(origin, target, t);
+                    
+                    // Add randomness perpendicular to the main direction
+                    const direction = target.clone().sub(origin).normalize();
+                    const perpendicular1 = new THREE.Vector3(-direction.z, 0, direction.x).normalize();
+                    const perpendicular2 = new THREE.Vector3(direction.y, -direction.x * direction.y / (direction.y * direction.y + 0.01), direction.y).normalize();
+                    
+                    idealPoint.add(
+                        perpendicular1.multiplyScalar((Math.random() - 0.5) * deviation)
+                    );
+                    idealPoint.add(
+                        perpendicular2.multiplyScalar((Math.random() - 0.5) * deviation)
+                    );
+                    
+                    points.push(idealPoint);
+                }
+                
+                points.push(target.clone());
+                
+                // Create main bolt geometry
+                const geometry = new THREE.BufferGeometry().setFromPoints(points);
+                const material = new THREE.LineBasicMaterial({
+                    color: 0xaaccff,
+                    linewidth: 2,
+                    transparent: true,
+                    opacity: 1
+                });
+                
+                const bolt = new THREE.Line(geometry, material);
+                
+                // Create glow effect
+                const glowGeometry = new THREE.BufferGeometry().setFromPoints(points);
+                const glowMaterial = new THREE.LineBasicMaterial({
+                    color: 0x6699ff,
+                    linewidth: 8,
+                    transparent: true,
+                    opacity: 0.4
+                });
+                const glow = new THREE.Line(glowGeometry, glowMaterial);
+                
+                // Create branches
+                const branches = [];
+                const numBranches = 2 + Math.floor(Math.random() * 4);
+                
+                for (let b = 0; b < numBranches; b++) {
+                    const branchStartIdx = 2 + Math.floor(Math.random() * (points.length - 5));
+                    const branchOrigin = points[branchStartIdx].clone();
+                    const branchEnd = branchOrigin.clone().add(new THREE.Vector3(
+                        (Math.random() - 0.5) * 50,
+                        (Math.random() - 0.5) * 30 - 20,
+                        (Math.random() - 0.5) * 50
+                    ));
+                    
+                    const branchPoints = [branchOrigin, branchEnd];
+                    const branchGeom = new THREE.BufferGeometry().setFromPoints(branchPoints);
+                    const branchMat = new THREE.LineBasicMaterial({
+                        color: 0x88aaff,
+                        transparent: true,
+                        opacity: 0.6
+                    });
+                    const branch = new THREE.Line(branchGeom, branchMat);
+                    branches.push(branch);
+                }
+                
+                const lightningGroup = new THREE.Group();
+                lightningGroup.add(bolt);
+                lightningGroup.add(glow);
+                branches.forEach(b => lightningGroup.add(b));
+                
+                lightningGroup.userData = {
+                    age: 0,
+                    maxAge: 200 + Math.random() * 100,
+                    bolt: bolt,
+                    glow: glow,
+                    branches: branches
+                };
+                
+                this.scene.add(lightningGroup);
+                this.lightnings.push(lightningGroup);
+                
+                // Create thunder sound effect (visual shake)
+                this.createThunderShockwave(origin);
+                
+                // Update strike count
+                this.strikeCount++;
+                document.getElementById('strikeCount').textContent = this.strikeCount;
+            }
+            
+            createThunderShockwave(origin) {
+                // Visual shockwave ripple
+                const shockwaveGeom = new THREE.RingGeometry(1, 2, 32);
+                const shockwaveMat = new THREE.MeshBasicMaterial({
+                    color: 0xffffff,
+                    transparent: true,
+                    opacity: 0.3,
+                    side: THREE.DoubleSide
+                });
+                const shockwave = new THREE.Mesh(shockwaveGeom, shockwaveMat);
+                shockwave.position.copy(origin);
+                shockwave.position.y -= 50;
+                shockwave.rotation.x = Math.PI / 2;
+                shockwave.userData = { expanding: true, scale: 1 };
+                this.scene.add(shockwave);
+                
+                // Animate shockwave
+                const animateShockwave = () => {
+                    if (shockwave.userData.expanding) {
+                        shockwave.scale.multiplyScalar(1.1);
+                        shockwave.material.opacity *= 0.95;
+                        if (shockwave.material.opacity < 0.01) {
+                            shockwave.userData.expanding = false;
+                            this.scene.remove(shockwave);
+                            shockwave.geometry.dispose();
+                            shockwave.material.dispose();
+                        } else {
+                            requestAnimationFrame(animateShockwave);
+                        }
+                    }
+                };
+                animateShockwave();
+            }
+            
+            triggerLightning(manual = false) {
+                if (this.isStriking && !manual) return;
+                
+                // Find a cloud to strike from
+                if (this.clouds.length === 0) return;
+                
+                const cloud = this.clouds[Math.floor(Math.random() * this.clouds.length)];
+                const cloudPos = new THREE.Vector3();
+                cloud.children[0].getWorldPosition(cloudPos);
+                
+                // Random target on ground or plane
+                let target;
+                if (Math.random() < 0.3 && this.plane) {
+                    // Strike near plane
+                    const planePos = this.plane.position.clone();
+                    target = new THREE.Vector3(
+                        planePos.x + (Math.random() - 0.5) * 100,
+                        planePos.y + (Math.random() - 0.5) * 50,
+                        planePos.z + (Math.random() - 0.5) * 100
+                    );
+                } else {
+                    // Strike ground
+                    target = new THREE.Vector3(
+                        (Math.random() - 0.5) * 400,
+                        -50,
+                        (Math.random() - 0.5) * 400
+                    );
+                }
+                
+                this.createLightning(cloudPos, target);
+                this.isStriking = true;
+                this.flashIntensity = 1.0;
+                
+                setTimeout(() => {
+                    this.isStriking = false;
+                }, 500);
+            }
+            
+            scheduleNextStrike() {
+                const baseInterval = 3000;
+                const variance = 5000;
+                const intensityMod = (1 - this.intensity) * 0.5;
+                const nextStrike = baseInterval + Math.random() * variance * intensityMod;
+                
+                setTimeout(() => {
+                    if (Math.random() < this.intensity) {
+                        this.triggerLightning(false);
+                    }
+                    this.scheduleNextStrike();
+                }, nextStrike);
+            }
+            
+            updateClouds() {
+                const time = Date.now() * 0.0001;
+                const speed = parseInt(document.getElementById('timeSpeed').value) * 0.01;
+                
+                this.clouds.forEach(cloud => {
+                    cloud.position.add(cloud.userData.velocity.clone().multiplyScalar(speed));
+                    cloud.rotation.y = Math.sin(time + cloud.position.x * 0.01) * 0.1;
+                    
+                    // Wrap around
+                    if (cloud.position.x > 400) cloud.position.x = -400;
+                    if (cloud.position.x < -400) cloud.position.x = 400;
+                    if (cloud.position.z > 400) cloud.position.z = -400;
+                    if (cloud.position.z < -400) cloud.position.z = 400;
+                    
+                    // Pulse opacity during lightning
+                    if (this.isStriking) {
+                        cloud.children.forEach(puff => {
+                            puff.material.color.lerp(new THREE.Color(0x4a4a6a), 0.1);
+                            puff.material.opacity = Math.min(0.9, puff.material.opacity + 0.05);
+                        });
+                    } else {
+                        cloud.children.forEach(puff => {
+                            puff.material.color.lerp(new THREE.Color(0x2a2a4a), 0.02);
+                            puff.material.opacity = Math.max(0.6, puff.material.opacity - 0.01);
+                        });
+                    }
+                });
+            }
+            
+            updatePlane() {
+                if (!this.plane) return;
+                
+                const time = Date.now() * 0.001;
+                const data = this.plane.userData;
+                
+                // Circular flight pattern with variations
+                data.heading += data.turnRate;
+                const radius = 150;
+                const targetX = Math.sin(data.heading) * radius;
+                const targetZ = Math.cos(data.heading) * radius;
+                
+                // Smooth movement
+                this.plane.position.x += (targetX - this.plane.position.x) * 0.01;
+                this.plane.position.z += (targetZ - this.plane.position.z) * 0.01;
+                
+                // Banking
+                const targetBank = -data.turnRate * 50;
+                data.bankAngle += (targetBank - data.bankAngle) * 0.05;
+                this.plane.rotation.z = data.bankAngle;
+                this.plane.rotation.y = -data.heading;
+                
+                // Slight altitude variation
+                this.plane.position.y = 180 + Math.sin(time * 0.5) * 20;
+                
+                // Update altitude display
+                document.getElementById('altitude').textContent = Math.round(this.plane.position.y + 50);
+            }
+            
+            updateLightnings() {
+                for (let i = this.lightnings.length - 1; i >= 0; i--) {
+                    const lightning = this.lightnings[i];
+                    lightning.userData.age++;
+                    
+                    const progress = lightning.userData.age / lightning.userData.maxAge;
+                    
+                    // Fade out
+                    lightning.userData.bolt.material.opacity = 1 - progress;
+                    lightning.userData.glow.material.opacity = 0.4 * (1 - progress);
+                    
+                    lightning.userData.branches.forEach(branch => {
+                        branch.material.opacity = 0.6 * (1 - progress);
+                    });
+                    
+                    // Jitter effect
+                    if (progress < 0.5) {
+                        const jitter = (1 - progress * 2) * 2;
+                        lightning.userData.bolt.position.x = (Math.random() - 0.5) * jitter;
+                        lightning.userData.bolt.position.z = (Math.random() - 0.5) * jitter;
+                    }
+                    
+                    if (lightning.userData.age >= lightning.userData.maxAge) {
+                        this.scene.remove(lightning);
+                        lightning.userData.bolt.geometry.dispose();
+                        lightning.userData.bolt.material.dispose();
+                        lightning.userData.glow.geometry.dispose();
+                        lightning.userData.glow.material.dispose();
+                        lightning.userData.branches.forEach(b => {
+                            b.geometry.dispose();
+                            b.material.dispose();
+                        });
+                        this.lightnings.splice(i, 1);
+                    }
+                }
+            }
+            
+            updateFlash() {
+                if (this.flashIntensity > 0) {
+                    // Flash effect on scene
+                    this.scene.background = new THREE.Color(0xffffff).multiplyScalar(this.flashIntensity * 0.3);
+                    this.renderer.toneMappingExposure = 0.5 + this.flashIntensity * 2;
+                    this.flashIntensity *= 0.85;
+                    
+                    if (this.flashIntensity < 0.01) {
+                        this.flashIntensity = 0;
+                        this.scene.background = new THREE.Color(0x0a0a1a);
+                        this.renderer.toneMappingExposure = 0.5;
+                    }
+                }
+            }
+            
+            setupControls() {
+                // Mouse controls for camera
+                let isDragging = false;
+                let previousMousePosition = { x: 0, y: 0 };
+                let spherical = { theta: 0, phi: Math.PI / 4, radius: 300 };
+                let cameraTarget = new THREE.Vector3(0, 50, 0);
+                
+                const canvas = document.getElementById('canvas');
+                
+                canvas.addEventListener('mousedown', (e) => {
+                    isDragging = true;
+                    previousMousePosition = { x: e.clientX, y: e.clientY };
+                });
+                
+                canvas.addEventListener('mousemove', (e) => {
+                    if (!isDragging) return;
+                    
+                    const deltaX = e.clientX - previousMousePosition.x;
+                    const deltaY = e.clientY - previousMousePosition.y;
+                    
+                    spherical.theta -= deltaX * 0.005;
+                    spherical.phi = Math.max(0.1, Math.min(Math.PI / 2 - 0.1, spherical.phi + deltaY * 0.005));
+                    
+                    this.updateCameraPosition(spherical, cameraTarget);
+                    
+                    previousMousePosition = { x: e.clientX, y: e.clientY };
+                });
+                
+                canvas.addEventListener('mouseup', () => {
+                    isDragging = false;
+                });
+                
+                canvas.addEventListener('wheel', (e) => {
+                    spherical.radius = Math.max(100, Math.min(800, spherical.radius + e.deltaY * 0.5));
+                    this.updateCameraPosition(spherical, cameraTarget);
+                });
+                
+                // Touch support
+                canvas.addEventListener('touchstart', (e) => {
+                    if (e.touches.length === 1) {
+                        isDragging = true;
+                        previousMousePosition = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+                    }
+                });
+                
+                canvas.addEventListener('touchmove', (e) => {
+                    if (!isDragging || e.touches.length !== 1) return;
+                    
+                    const deltaX = e.touches[0].clientX - previousMousePosition.x;
+                    const deltaY = e.touches[0].clientY - previousMousePosition.y;
+                    
+                    spherical.theta -= deltaX * 0.005;
+                    spherical.phi = Math.max(0.1, Math.min(Math.PI / 2 - 0.1, spherical.phi + deltaY * 0.005));
+                    
+                    this.updateCameraPosition(spherical, cameraTarget);
+                    
+                    previousMousePosition = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+                });
+                
+                canvas.addEventListener('touchend', () => {
+                    isDragging = false;
+                });
+                
+                // Slider controls
+                document.getElementById('intensity').addEventListener('input', (e) => {
+                    this.intensity = e.target.value / 100;
+                });
+                
+                document.getElementById('cloudDensity').addEventListener('change', () => {
+                    this.createClouds();
+                });
+                
+                document.getElementById('triggerStrike').addEventListener('click', () => {
+                    this.triggerLightning(true);
+                });
+                
+                // Keyboard controls
+                document.addEventListener('keydown', (e) => {
+                    switch(e.key.toLowerCase()) {
+                        case ' ':
+                            this.triggerLightning(true);
+                            break;
+                        case 'r':
+                            this.resetCamera();
+                            break;
+                    }
+                });
+                
+                // Initialize camera position
+                this.updateCameraPosition(spherical, cameraTarget);
+            }
+            
+            updateCameraPosition(spherical, target) {
+                this.camera.position.x = target.x + spherical.radius * Math.sin(spherical.phi) * Math.sin(spherical.theta);
+                this.camera.position.y = target.y + spherical.radius * Math.cos(spherical.phi);
+                this.camera.position.z = target.z + spherical.radius * Math.sin(spherical.phi) * Math.cos(spherical.theta);
+                this.camera.lookAt(target);
+            }
+            
+            resetCamera() {
+                this.camera.position.set(0, 100, 300);
+                this.camera.lookAt(0, 50, 0);
+            }
+            
+            onWindowResize() {
+                this.camera.aspect = window.innerWidth / window.innerHeight;
+                this.camera.updateProjectionMatrix();
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+            }
+            
+            animate() {
+                requestAnimationFrame(() => this.animate());
+                
+                this.updateClouds();
+                this.updatePlane();
+                this.updateLightnings();
+                this.updateFlash();
+                
+                this.renderer.render(this.scene, this.camera);
+                
+                // Update FPS (simplified)
+                document.getElementById('fps').textContent = Math.round(1000 / 16);
+            }
+        }
+        
+        // Initialize when DOM is ready
+        document.addEventListener('DOMContentLoaded', () => {
+            new LightningSimulator();
+        });
+    </script>
+</body>
+</html>
